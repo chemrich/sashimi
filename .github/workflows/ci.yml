@@ -4,9 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
-  # osx-arm64 costs 10x per minute, and a pull request iterates. So the macOS
-  # leg runs where it is worth that: on main after a merge, weekly against a
-  # moving conda-forge, and on demand. See "Which runners, and why" below.
+  # Pull requests run a fast 2-leg matrix on ubuntu-latest (py3.12 full +
+  # py3.11 none). The macOS (10x billing) and linux-aarch64 legs run on main,
+  # weekly against a moving conda-forge, and on demand. See "Which runners,
+  # and why" below.
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
@@ -33,61 +34,35 @@ jobs:
       # `sashimi.gb` exists for, since it is the only backend that cannot be
       # missing. It is also the configuration protean's fallback path runs in,
       # and until 2026-08-13 a bare checkout failed 56 tests because a marker
-      # selects but does not skip. `apbs-only` is
-      # the README's own recommended install and nothing else, which is what
-      # most users and contributors will actually have — and it is the leg that
-      # catches the failure mode this project keeps hitting: a test that needs a
-      # binary without saying so. A marker selects and deselects; it does not
-      # skip. Two such bugs were found the day this leg was added, one of them
-      # five tests failing on the documented install since phase 7.
+      # selects but does not skip.
       #
-      # linux-64 is the lab target. macos-latest is arm64, which ROADMAP.md
-      # phase 0 established as a first-class platform rather than a Rosetta
-      # fallback — but GitHub bills it at 10x, and at ~6 minutes a run it was
-      # roughly 90% of this project's CI spend and exhausted the account's
-      # Actions budget mid-day on 2026-08-12. It now runs on main, weekly and on
-      # demand rather than on every pull-request push. What it uniquely proves —
-      # that conda-forge ships a working osx-arm64 APBS 3.5.0 — is a fact about
-      # a third party that changes rarely, and every commit is exercised on
-      # osx-arm64 locally before it is pushed.
+      # Pull requests run 2 legs:
+      # - `ubuntu-latest`, py3.12, `full`: exercises APBS, C++ DelPhi, pyDelPhi,
+      #   TABI-PB, the compiled surface kernel, and the standard corpus tier.
+      # - `ubuntu-latest`, py3.11, `none`: covers the `requires-python = ">=3.11"`
+      #   consumer floor, the binary-free / pure-numpy path, and the debye
+      #   standard corpus tier.
       #
-      # `ubuntu-24.04-arm` closes the clause phase 8 could not meet — §10's
-      # fourth rung names osx-arm64, linux-64 and linux-aarch64, and the third
-      # had never run anywhere, in CI or in any recorded local measurement.
+      # `apbs-only` and `ubuntu-latest, py3.12, none` were dropped to cut PR
+      # runner churn (and eliminate concurrent saves to the same micromamba
+      # cache key): `full` and `none` already bracket the optional-dependency
+      # matrix, and `py3.11 none` covers the binary-free path on every PR.
       #
-      # **It is not here for "arm".** osx-arm64 above is arm64 and runs on every
-      # push to main. What is untested is the *combination* — **glibc's libm on
-      # aarch64, and OpenBLAS's aarch64 kernels**. macOS arm uses Apple's libm;
-      # ubuntu x86_64 uses glibc's x86 paths; neither visits these. That is the
-      # defect class this solver has already hit twice: `surface.py` records the
-      # platform `pow` disagreeing with `x*x` on 26 of 27,799 separations, and
-      # BLAS summation order differing in the last bit between two runners. A
-      # surface classification is discrete — inside or outside, no margin — so
-      # it is the one place where last-bit arithmetic changes an answer rather
-      # than its last digit.
-      #
-      # conda-forge now ships apbs=3.5.0 (and 3.4.1) for linux-aarch64 on
-      # py311-py315 (dropping py310). This leg stays `none` so it keeps checking
-      # the binary-free suite plus `corpus verify --backend debye --tier
-      # standard` — the only automatic check on 35 of the 58 debye recordings,
-      # at `energy_rtol` 1e-4. It does *not* cover the compiled kernel — `none`
-      # syncs without extras — though the lock carries `manylinux_2_27_aarch64`
-      # wheels for numba and llvmlite, so that would need a profile rather than
-      # a toolchain.
-      #
-      # On pull requests too, unlike macOS, and for the reason macOS is not:
-      # macOS is exercised locally before every push, and **nothing here runs
-      # linux-aarch64 locally**. Arm runners are free on public repositories,
-      # and this leg is slower than nothing but faster than `full`, so it does
-      # not move the critical path. Version-pinned rather than `-latest`
-      # because `ubuntu-24.04-arm` is the arm counterpart of the image
-      # `ubuntu-latest` currently resolves to.
-      #
-      # Python 3.11 is the consumer floor (`requires-python = ">=3.11"`),
-      # covered by a fast `ubuntu-latest` `none` leg on every PR and push;
-      # Python 3.12 is the aligned dev/CI version across the remaining legs.
+      # `push` to `main`, `schedule`, and `workflow_dispatch` add 2 more legs
+      # (4 legs total):
+      # - `macos-latest`, py3.12, `full`: arm64 is a first-class platform, but
+      #   GitHub bills it at 10x, so it runs post-merge/weekly/on-demand rather
+      #   than on every PR push. It proves conda-forge ships a working osx-arm64
+      #   APBS 3.5.0 and exercises pyDelPhi + compiled kernel on Apple's libm.
+      # - `ubuntu-24.04-arm`, py3.12, `none`: exercises glibc's libm and
+      #   OpenBLAS on linux-aarch64 (neither osx-arm64 nor ubuntu x86_64 visits
+      #   that combination) plus `corpus verify --backend debye --tier
+      #   standard`. Deferred off PRs to keep PR checks lean while still
+      #   catching platform drift on main and weekly. Version-pinned rather
+      #   than `-latest` because `ubuntu-24.04-arm` is the arm counterpart of
+      #   the image `ubuntu-latest` currently resolves to.
       matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"ubuntu-latest","python":"3.12","profile":"full"},{"os":"ubuntu-latest","python":"3.12","profile":"apbs-only"},{"os":"ubuntu-latest","python":"3.12","profile":"none"},{"os":"ubuntu-latest","python":"3.11","profile":"none"},{"os":"ubuntu-24.04-arm","python":"3.12","profile":"none"}]' || '[{"os":"ubuntu-latest","python":"3.12","profile":"full"},{"os":"ubuntu-latest","python":"3.12","profile":"apbs-only"},{"os":"ubuntu-latest","python":"3.12","profile":"none"},{"os":"ubuntu-latest","python":"3.11","profile":"none"},{"os":"ubuntu-24.04-arm","python":"3.12","profile":"none"},{"os":"macos-latest","python":"3.12","profile":"full"}]') }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"ubuntu-latest","python":"3.12","profile":"full"},{"os":"ubuntu-latest","python":"3.11","profile":"none"}]' || '[{"os":"ubuntu-latest","python":"3.12","profile":"full"},{"os":"ubuntu-latest","python":"3.11","profile":"none"},{"os":"ubuntu-24.04-arm","python":"3.12","profile":"none"},{"os":"macos-latest","python":"3.12","profile":"full"}]') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -101,7 +76,9 @@ jobs:
       # explicit trust step), and Debian's build differs from it in observable
       # ways. conda-forge carries the same 3.5.0 for linux-64, osx-arm64,
       # linux-aarch64, osx-64, and win-64 (py311-py315; drops py310) from one
-      # channel with a public recipe, which is what CI should be testing.
+      # channel with a public recipe, which is what CI should be testing. Only
+      # `full` installs micromamba, so there is at most one writer per OS cache
+      # key (no concurrent save warnings).
       - uses: mamba-org/setup-micromamba@v3.2.1
         if: matrix.profile != 'none'
         with:
@@ -178,17 +155,20 @@ jobs:
           mkdir -p ~/.local/delphi
           cp Delphicpp_v8.5.0_Linux/Release/delphicpp_release ~/.local/delphi/
 
-      # Pinned to the v0.3.0 tag on the author's repository, which is the one
-      # pyDelPhi's own pyproject names. The delphi001 org copy is a stale mirror
-      # (v0.2.0, last pushed 2025-11) with issues disabled.
+      # Pinned to the peeled commit OID of refs/tags/v0.3.0 on the author's
+      # repository (uv rejects the annotated tag OID). Uses an isolated Python
+      # 3.13 venv because pydelphi==0.3.0 requires Python>=3.13,<3.14 (sashimi
+      # never imports it, only invokes pyDelPhi as a subprocess). The delphi001
+      # org copy is a stale mirror (v0.2.0, last pushed 2025-11) with issues
+      # disabled.
       - name: Install pyDelPhi
         id: pydelphi
         if: matrix.profile == 'full'
         continue-on-error: true
         run: |
-          uv venv --python 3.12 .pydelphi
+          uv venv --python 3.13 .pydelphi
           uv pip install --python .pydelphi/bin/python \
-            "pydelphi @ git+https://github.com/shaileshp51/pyDelPhi@e8531243b9537c6996a477004131e808c773340a"
+            "pydelphi @ git+https://github.com/shaileshp51/pyDelPhi@2f5ce60ac8ca9a38da580796f7c42b26c4dc304f"
           # `--version` prints the version and then exits 1. Without the `|| true`
           # this step "fails", the env var below never gets set, and the DelPhi
           # tests skip while the run stays green — which is exactly how this was
@@ -265,9 +245,9 @@ jobs:
         #
         # The `fast` extra — debye's compiled surface kernel — is installed on
         # the `full` leg only, and that split is the test. numba is ~145 MB and
-        # optional by design, so `none` and `apbs-only` prove the pure-numpy
-        # path is what most installs actually run, and `full` proves the
-        # compiled path agrees with it. Two implementations of the same loop
+        # optional by design, so `none` proves the pure-numpy path is what most
+        # installs actually run, and `full` proves the compiled path agrees with
+        # it. Two implementations of the same loop
         # with only one of them ever exercised is the trap this workflow already
         # records for DelPhi.
         run: |
@@ -287,41 +267,64 @@ jobs:
         run: uv run --frozen mypy
 
       - name: Test
-        run: uv run --frozen pytest -q
+        run: uv run --frozen pytest -q --junitxml=pytest-results.xml
 
-      # Guards the failure this workflow shipped with on its first run: pyDelPhi
-      # installed, the env var silently never got set, all eight DelPhi tests
-      # skipped, and CI stayed green. A skipped tier and a passing tier look
-      # identical in the summary line, so assert the distinction whenever a
-      # DelPhi was actually found.
-      # The same trap, one implementation over: with the extra installed but the
-      # dispatch broken, every kernel test would skip and the leg would stay
-      # green while the compiled path was never entered. So assert the path is
-      # live, then run the tests that compare it against the reference.
-      - name: Verify the compiled surface kernel actually ran
-        if: matrix.profile == 'full'
+      # Guards the failure this workflow shipped with on its first run: a tier's
+      # binary or optional extra is present, every test in that tier skips, and
+      # CI stays green. Reads pytest's JUnit XML from the `Test` step above so
+      # each tier is verified without re-running pytest.
+      - name: Verify expected tiers actually ran
+        env:
+          PROFILE: ${{ matrix.profile }}
+          DELPHI_FOUND: ${{ steps.delphi_path.outputs.found }}
+          TABIPB_FOUND: ${{ steps.tabipb_path.outputs.found }}
         run: |
-          uv run --frozen python -c "
+          uv run --frozen python -c '
+          import os
+          import xml.etree.ElementTree as ET
           from sashimi.debye import kernel
-          assert kernel.available(), 'the fast extra is installed but the kernel is not selected'
-          print('compiled surface kernel: active')
-          "
-          uv run --frozen pytest -q tests/test_debye_kernel.py
 
-      # And the other side of it: the two legs without the extra must be
-      # exercising the numpy path, not quietly finding numba some other way.
-      - name: Verify the pure-numpy surface path actually ran
-        if: matrix.profile != 'full'
-        run: |
-          uv run --frozen python -c "
-          from sashimi.debye import kernel
-          assert not kernel.available(), 'numba reached a leg that should not have it'
-          print('pure-numpy surface path: active')
-          "
+          profile = os.environ["PROFILE"]
+          delphi_found = os.environ.get("DELPHI_FOUND") == "true"
+          tabipb_found = os.environ.get("TABIPB_FOUND") == "true"
 
-      - name: Verify the DelPhi tier actually ran
-        if: steps.delphi_path.outputs.found == 'true'
-        run: uv run --frozen pytest -q -m delphi
+          if profile == "full":
+              assert kernel.available(), "the fast extra is installed but the kernel is not selected"
+              print("compiled surface kernel: active")
+          else:
+              assert not kernel.available(), "numba reached a leg that should not have it"
+              print("pure-numpy surface path: active")
+
+          root = ET.parse("pytest-results.xml").getroot()
+          cases = list(root.iter("testcase"))
+
+          def counts(module: str) -> tuple[int, int]:
+              prefix = f"{module}."
+              matched = [
+                  tc for tc in cases
+                  if tc.attrib.get("classname", "") == module
+                  or tc.attrib.get("classname", "").startswith(prefix)
+              ]
+              skipped = sum(1 for tc in matched if tc.find("skipped") is not None)
+              executed = len(matched) - skipped
+              return executed, skipped
+
+          checks: list[tuple[str, bool]] = []
+          if profile == "full":
+              checks.append(("tests.test_debye_kernel", True))
+          if delphi_found:
+              # pyDelPhi on macOS has 2 legitimate C++-only skips in test_delphi_solver.py
+              checks.append(("tests.test_delphi_solver", False))
+          if tabipb_found:
+              checks.append(("tests.test_tabipb_solver", True))
+
+          for module, forbid_skips in checks:
+              executed, skipped = counts(module)
+              print(f"{module}: executed={executed}, skipped={skipped}")
+              assert executed > 0, f"{module}: expected executed > 0, got {executed} (skipped={skipped})"
+              if forbid_skips:
+                  assert skipped == 0, f"{module}: expected skipped == 0, got {skipped} (executed={executed})"
+          '
 
       # Discovery prefers the C++ build where both exist, so without this the
       # pure-Python flavour would be installed and never run — a skipped tier
@@ -333,17 +336,12 @@ jobs:
           SASHIMI_DELPHI_PATH: ${{ github.workspace }}/.pydelphi/bin/pydelphi-static
         run: uv run --frozen pytest -q -m delphi
 
-      - name: Verify the TABI-PB tier actually ran
-        if: steps.tabipb_path.outputs.found == 'true'
-        run: uv run --frozen pytest -q -m tabipb
-
       # `pytest` verifies the fast tier so the local edit-test loop stays a
       # loop; the standard tier is ~90 s of solving and runs here instead. Its
       # own step on purpose: a corpus diff is a real result change, and it
       # should read as one rather than as one failure among four hundred tests.
       # `full` is not run per push — `sashimi corpus verify --tier full`.
-      # Needs APBS and nothing else, so running it on both Linux legs would pay
-      # twice for the same numbers.
+      # Needs APBS and nothing else, so it runs on `full` only.
       - name: Verify the corpus (standard tier)
         if: matrix.profile == 'full'
         run: uv run --frozen sashimi corpus verify --tier standard
