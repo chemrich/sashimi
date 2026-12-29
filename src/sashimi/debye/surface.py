@@ -957,6 +957,17 @@ def _radial_distance(
     probe.
     """
     coords, inflated = spheres.coords, spheres.inflated
+    if kernel.available():
+        kernel.distance_radial(
+            axes,
+            coords,
+            inflated,
+            spheres.testable_table,
+            shell,
+            nearest,
+            DEGENERATE,
+        )
+        return
     for index, (centre, radius) in enumerate(zip(coords, inflated, strict=True)):
         if radius <= 0.0:
             continue
@@ -1138,6 +1149,11 @@ def _vertex_distance(
         return
     best = np.full(len(nodes), np.inf, dtype=np.float64)
     bins = _Bins(seats, surface.probe if reach is None else reach)
+    if kernel.available():
+        kernel.distance_seated(nodes.points, bins, seats, best)
+        marked = nearest[nodes.index[0], nodes.index[1], nodes.index[2]]
+        nearest[nodes.index[0], nodes.index[1], nodes.index[2]] = np.minimum(marked, best)
+        return
     keys = bins.keys_of(nodes.points)
     order = np.lexsort((keys[:, 2], keys[:, 1], keys[:, 0]))
     ordered = keys[order]
@@ -1821,6 +1837,9 @@ def _union_gap(
     shape = tuple(len(axis) for axis in axes)
     if reach is None:
         gap = np.full(shape, np.inf, dtype=np.float64)
+        if kernel.available():
+            kernel.union_gap(axes, coords, radii, gap)
+            return gap
         for centre, radius in zip(coords, radii, strict=True):
             offsets = [(axes[axis] - centre[axis]) ** 2 for axis in range(DIMENSIONS)]
             squared = (
@@ -1830,6 +1849,9 @@ def _union_gap(
         return gap
 
     gap = np.full(shape, reach, dtype=np.float64)
+    if kernel.available():
+        kernel.union_gap(axes, coords, radii, gap, reach=reach)
+        return gap
     for centre, radius in zip(coords, radii, strict=True):
         window = []
         for axis in range(DIMENSIONS):
