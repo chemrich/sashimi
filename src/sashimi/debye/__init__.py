@@ -8,12 +8,10 @@ extraction mechanical when that changes — debye is the first module that would
 want to reach into `sashimi.apbs` for a shortcut, and the layering test is the
 thing that says no.
 
-Deliberately not registered in `sashimi.backends` yet. Registry integration is
-M5, and `tests/test_backends.py` holds the line: every registered backend has to
-answer the default surface model, which debye cannot until the solvent-excluded
-surface arrives at M4. Registering a solver that refuses the default would make
-`sashimi_solve` fail on an unremarkable request, and narrowing the default to
-suit a half-built backend is the argument that test exists to force.
+Registered in `sashimi.backends` as of M5, once the solvent-excluded surface
+arrived at M4 so debye could answer the default `molecular` surface model. It
+needs no external binary, making it the portable reference backend alongside
+APBS, DelPhi, and TABI-PB.
 """
 
 from __future__ import annotations

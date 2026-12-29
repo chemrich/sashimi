@@ -501,8 +501,6 @@ def test_a_system_produces_either_familys_request():
 
 def test_validate_system_compares_across_families():
     """A grid solver and a surface solver, one question, one spread."""
-    from sashimi.bem_stub import StubBemSolver  # noqa: PLC0415
-
     system = System(structure=ion(), solvent=SolventModel(surface_model=SurfaceModel.MOLECULAR))
     comparison = validate_system(
         system,
@@ -515,7 +513,6 @@ def test_validate_system_compares_across_families():
     assert comparison.agrees
     assert comparison.energy_spread == pytest.approx(4.0 / 104.0)
     assert [r.name for r in comparison.runs] == ["grid", "surface"]
-    assert StubBemSolver is not None  # the shipped stub still satisfies the protocol
 
 
 def test_a_boundary_element_request_is_linear_by_construction():

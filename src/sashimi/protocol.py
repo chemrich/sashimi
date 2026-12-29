@@ -283,7 +283,7 @@ class BoundaryElementRequest(SolveRequest):
     No grid and no equation choice, by construction — see `Equation`.
     """
 
-    mesh_density: float = 1.0  # triangles per A^2 of molecular surface
+    mesh_density: float = 1.5  # triangles per A^2 of molecular surface
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -377,7 +377,7 @@ class SurfacePotential:
     """Potential sampled on the dielectric interface, kT/e.
 
     What a boundary-element solver natively produces. `TabipbSolver` emits one;
-    `bem_stub.StubBemSolver` and `tests/test_bem_contract.py` exercise the same
+    the test-local stub in `tests/test_bem_contract.py` exercises the same
     shape in the binary-free tier, which is how the type was designed before a
     real backend existed.
 

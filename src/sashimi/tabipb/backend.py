@@ -5,8 +5,8 @@ whole point. ROADMAP.md section 2 calls the FD/BEM split "the acid test": a
 protocol built around volumetric grids would have had to be bent to admit a
 solver whose native output is a triangulated surface. Nothing was bent here.
 `BoundaryElementRequest` and `SurfacePotential` were designed in phase 4 and
-exercised only by `bem_stub.StubBemSolver` until now; this is the same shapes
-carrying a real solver's real answer.
+exercised only by a test-local stub in `tests/test_bem_contract.py` until now;
+this is the same shapes carrying a real solver's real answer.
 
 What that costs is honest and worth stating: this backend cannot answer
 `sashimi_potential_at`, because there is no volume to interpolate. It returns

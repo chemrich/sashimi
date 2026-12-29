@@ -27,7 +27,7 @@ SKIP_DIRECTIVE = "# test: skip"
 
 # A block that builds a solver shells out to APBS; one that only imports does
 # not. Marking per block keeps the import-only examples in the binary-free tier.
-BINARY_MARKERS = ("ApbsSolver", "StubBemSolver", "corpus")
+BINARY_MARKERS = ("ApbsSolver", "corpus")
 
 
 def extract_blocks(markdown: str) -> list[str]:

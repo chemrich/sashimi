@@ -856,6 +856,106 @@ class TestBackendSelection:
         assert result["backend_name"] == "apbs"
         assert result["dx_path"].endswith(".dx")
 
+    async def test_backend_schema_defaults_to_none(self, client):
+        """`backend` defaults to None so `prefer` can apply when omitted."""
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        schema = tools["sashimi_solve"].input_schema["properties"]["backend"]
+        assert schema["default"] is None
+
+    async def test_default_backend_is_apbs_when_neither_backend_nor_prefer_is_set(
+        self, client, tmp_path, monkeypatch
+    ):
+        """Omitting both `backend` and `prefer` still selects `apbs`."""
+        seen: list[str] = []
+
+        def spy_get_backend(name: str):
+            seen.append(name)
+            raise ToolError(f"spy saw backend={name}")
+
+        monkeypatch.setattr("sashimi.mcp.server.get_backend", spy_get_backend)
+
+        with pytest.raises(ToolError, match="spy saw backend=apbs"):
+            await client.call_tool(
+                "sashimi_solve",
+                {"pqr_path": str(self.peptide(tmp_path)), "compute_energy": True},
+            )
+        assert seen == ["apbs"]
+
+    async def test_prefer_portable_resolves_when_backend_is_omitted(self, client, tmp_path):
+        """`prefer='portable'` selects debye when `backend` is not explicitly set."""
+        result = payload(
+            await client.call_tool(
+                "sashimi_solve",
+                {
+                    "pqr_path": str(self.peptide(tmp_path)),
+                    "prefer": "portable",
+                    "resolution": 1.0,
+                    "padding": 6.0,
+                    "compute_energy": True,
+                },
+            )
+        )
+
+        assert result["backend_name"] == "debye"
+        assert "'portable' preference chose debye" in result["selected_because"]
+        assert result["energy_kj_mol"] < 0
+        assert result["dx_path"].endswith(".dx")
+
+    async def test_prefer_fast_resolves_when_backend_is_omitted(
+        self, client, tmp_path, monkeypatch
+    ):
+        """`prefer='fast'` dispatches through `resolve_preference` when `backend` is None."""
+        calls: list[tuple[str, str]] = []
+
+        def fake_resolve(preference: str, surface: str) -> tuple[str, str]:
+            calls.append((preference, surface))
+            return "gb", f"{preference!r} preference chose gb for a {surface} surface"
+
+        monkeypatch.setattr("sashimi.mcp.server.resolve_preference", fake_resolve)
+
+        result = payload(
+            await client.call_tool(
+                "sashimi_solve",
+                {
+                    "pqr_path": str(self.peptide(tmp_path)),
+                    "prefer": "fast",
+                    "compute_energy": True,
+                },
+            )
+        )
+
+        assert calls == [("fast", "molecular")]
+        assert result["backend_name"] == "gb"
+        assert result["selected_because"] == "'fast' preference chose gb for a molecular surface"
+
+    async def test_explicit_backend_overrides_prefer(self, client, tmp_path):
+        """Naming `backend` explicitly ignores `prefer` and leaves `selected_because` absent."""
+        result = payload(
+            await client.call_tool(
+                "sashimi_solve",
+                {
+                    "pqr_path": str(self.peptide(tmp_path)),
+                    "backend": "gb",
+                    "prefer": "portable",
+                    "compute_energy": True,
+                },
+            )
+        )
+
+        assert result["backend_name"] == "gb"
+        assert "selected_because" not in result
+
+    async def test_invalid_prefer_is_a_clean_tool_error(self, client, tmp_path):
+        with pytest.raises(ToolError, match="unknown preference"):
+            await client.call_tool(
+                "sashimi_solve",
+                {
+                    "pqr_path": str(self.peptide(tmp_path)),
+                    "prefer": "magical",
+                    "compute_energy": True,
+                },
+            )
+
     @pytest.fixture
     def tabipb_installed(self):
         """The marker selects; this is what actually skips.

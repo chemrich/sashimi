@@ -90,6 +90,21 @@ def _surface_model(name: str) -> SurfaceModel:
         raise ToolError(f"unknown surface_model {name!r}; one of: {supported}") from exc
 
 
+def _select_backend(backend: str | None, prefer: str | None, surface_model: str) -> tuple[str, str]:
+    """Resolve an optional `backend` and `prefer` into `(backend_name, selected_because)`."""
+    if backend is not None:
+        return backend, ""
+    if prefer is None:
+        return "apbs", ""
+    # An explicit `backend` wins: a preference is a convenience for a caller who
+    # knows what they want from the answer, never something that second-guesses
+    # one who named the solver.
+    try:
+        return resolve_preference(prefer, surface_model)
+    except SashimiError as exc:
+        raise _fail(exc) from exc
+
+
 def _grid_spec(resolution: float | None, padding: float | None) -> GridSpec:
     """A grid spec where unset means the protocol's default, not this layer's."""
     spec = GridSpec()
@@ -158,7 +173,7 @@ def sashimi_solve(
         Field(
             description=(
                 "Target fine-grid spacing, angstroms. Grid backends only "
-                "(apbs, delphi); setting it for a backend that builds no grid "
+                "(apbs, delphi, debye); setting it for a backend that builds no grid "
                 "is refused rather than ignored."
             ),
             gt=0,
@@ -210,20 +225,21 @@ def sashimi_solve(
         ),
     ] = "molecular",
     backend: Annotated[
-        str,
+        str | None,
         Field(
             description=(
-                "Which solver to run. `sashimi_capabilities` lists what this "
-                "installation has and what each supports. apbs, delphi and debye "
-                "fill a volume and return a map; tabipb solves on the dielectric "
-                "surface and returns statistics over it, with no map to write; "
-                "gb approximates the energy in process and returns no field of "
-                "any kind. **debye and gb need no binary**, so on a bare "
+                "Which solver to run. Omit to let `prefer` choose, or to default "
+                "to apbs when neither is set. `sashimi_capabilities` lists what "
+                "this installation has and what each supports. apbs, delphi and "
+                "debye fill a volume and return a map; tabipb solves on the "
+                "dielectric surface and returns statistics over it, with no map "
+                "to write; gb approximates the energy in process and returns no "
+                "field of any kind. **debye and gb need no binary**, so on a bare "
                 "`pip install` they are what works — debye solves the same "
                 "equation apbs does, in this process."
             )
         ),
-    ] = "apbs",
+    ] = None,
     prefer: Annotated[
         str | None,
         Field(
@@ -283,15 +299,7 @@ def sashimi_solve(
     except (OSError, ValueError) as exc:
         raise ToolError(f"could not read PQR {source}: {exc}") from exc
 
-    selected_because = ""
-    if prefer is not None:
-        # An explicit `backend` wins: a preference is a convenience for a caller
-        # who knows what they want from the answer, never something that
-        # second-guesses one who named the solver.
-        try:
-            backend, selected_because = resolve_preference(prefer, surface_model)
-        except SashimiError as exc:
-            raise _fail(exc) from exc
+    backend, selected_because = _select_backend(backend, prefer, surface_model)
 
     try:
         entry = get_backend(backend)
@@ -375,6 +383,11 @@ def sashimi_solve(
         potential.to_dx(destination)
 
         stats = potential.stats()
+        spacing = (
+            result.diagnostics.get("spacing_achieved")
+            or result.diagnostics.get("spacing_achieved_a")
+            or stats["spacing"]
+        )
         relaxed = result.diagnostics.get("resolution_relaxed", False)
         note = " Requested resolution was relaxed to fit max_points." if relaxed else ""
         response |= {
@@ -383,7 +396,7 @@ def sashimi_solve(
             "grid": {
                 "shape": stats["shape"],
                 "origin": stats["origin"],
-                "spacing_achieved": result.diagnostics["spacing_achieved"],
+                "spacing_achieved": spacing,
                 "resolution_relaxed": relaxed,
             },
             "potential_kT_e": {
@@ -394,7 +407,7 @@ def sashimi_solve(
             },
             "summary": (
                 f"Solved {source.name} on a {'x'.join(str(n) for n in stats['shape'])} grid "
-                f"at {result.diagnostics['spacing_achieved'][0]:.3f} A.{energy}{note} "
+                f"at {spacing[0]:.3f} A.{energy}{note} "
                 f"Map written to {destination.name} ({result.provenance.backend})."
             ),
         }
@@ -851,7 +864,7 @@ def sashimi_validate_inputs(
 
     Check the `backend` you actually intend to run. The likeliest refusal is a
     surface model it does not support: the default `molecular` is the one every
-    backend answers on, but three of the four refuse an explicit
+    backend answers on, but four of the five refuse an explicit
     `smoothed-molecular`, and that refusal is free here and expensive after a
     structure has been prepared. The cost estimate is a grid one, so for
     a boundary-element or analytic backend it is omitted rather than invented,

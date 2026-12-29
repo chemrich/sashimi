@@ -180,8 +180,8 @@ def test_the_screened_kernel_lowers_the_field_and_the_unscreened_limit_recovers_
 
 
 def test_a_surface_without_triangles_or_a_derivative_is_refused_by_name():
-    """Both are real: `bem_stub` emits normals and no triangles, and every
-    finite-difference backend emits neither."""
+    """Both are real: the stub in `tests/test_bem_contract.py` emits normals
+    and no triangles, and every finite-difference backend emits neither."""
     mesh = solve(mesh_density=3.0)
     with pytest.raises(ValueError, match="triangles"):
         faces_of(dataclasses.replace(mesh, triangles=None))

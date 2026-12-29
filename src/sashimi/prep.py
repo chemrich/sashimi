@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from sashimi.errors import SashimiError
+from sashimi.errors import PreparationFailed
 from sashimi.pqr import parse_pqr
 from sashimi.protocol import PQRData
 
@@ -46,10 +46,6 @@ _INTERESTING = {
 
 # Noise about output formatting, not about the structure.
 _IGNORED = re.compile(r"ignoring \d+ header lines", re.IGNORECASE)
-
-
-class PreparationFailed(SashimiError):
-    """pdb2pqr could not produce a usable PQR."""
 
 
 @dataclass
