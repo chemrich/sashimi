@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from sashimi.analysis import _residue_groups
+from sashimi.errors import PreparationFailed as ErrorsPreparationFailed
+from sashimi.errors import SolverError
 from sashimi.prep import PreparationFailed, prepare_structure
 
 FIXTURE = Path(__file__).parent / "data" / "ala-gly.pdb"
@@ -108,3 +110,8 @@ def test_chain_ids_survive_preparation(tmp_path):
     pqr = prepare_structure(two_chain).pqr
     assert set(pqr.chains) == {"A", "B"}, "both chains must survive pdb2pqr"
     assert len(_residue_groups(pqr)) == 4, "ALA 1 and GLY 2 in each of two chains"
+
+
+def test_preparation_failed_is_the_canonical_solver_error():
+    assert PreparationFailed is ErrorsPreparationFailed
+    assert issubclass(PreparationFailed, SolverError)

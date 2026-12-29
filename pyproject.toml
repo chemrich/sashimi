@@ -1,9 +1,9 @@
 [project]
 name = "sashimi-electro"
-version = "0.1.0"
+version = "0.2.0"
 description = "Thinly sliced Poisson: an MCP-native wrapper around APBS for biomolecular electrostatics"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "chemrich", email = "emrich@gmail.com" }]
@@ -15,10 +15,11 @@ keywords = [
     "mcp",
 ]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
-    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Bio-Informatics",
     "Topic :: Scientific/Engineering :: Chemistry",
     "Typing :: Typed",
@@ -43,9 +44,12 @@ dependencies = [
 # The compiled surface kernel. Deliberately an extra rather than a dependency:
 # numba brings llvmlite and the two are ~145 MB installed, against a package
 # whose proposition is that it installs anywhere with nothing to fetch by hand.
-# It makes the debye backend's surface geometry 9-116x faster loop by loop, which
-# is ~3.4x on a whole solve, so anyone doing protein electrostatics with `debye`
-# wants it — see README "A faster debye" and `sashimi_capabilities`.
+# It makes the debye backend's surface geometry much faster loop by loop (the
+# 3-family port measured 1.73x on a whole solve; serum albumin at 1.0 A runs in
+# 17.9 s post-M9, down from 30.0 s pre-M9, and 0.2.0 adds distance_radial,
+# distance_seated, and union_gap kernels on top), so anyone doing protein
+# electrostatics with `debye` wants it — see README "A faster debye" and
+# `sashimi_capabilities`.
 fast = ["numba>=0.61"]
 
 [dependency-groups]
@@ -115,7 +119,7 @@ asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 100
-target-version = "py313"
+target-version = "py311"
 src = ["src", "tests"]
 # Ruff formats Python blocks inside Markdown. ROADMAP.md's snippets are
 # illustrative and column-aligned for reading, not code to be normalized.
@@ -194,7 +198,11 @@ ban-relative-imports = "all"
 known-first-party = ["sashimi", "tests"]
 
 [tool.mypy]
-python_version = "3.13"
+# `python_version` is intentionally omitted: `uv.lock` resolves `numpy 2.5.x` on
+# Python 3.12+, whose `.pyi` stubs use PEP 695 `type` statements that mypy
+# rejects under `python_version = "3.11"`. Omitting it lets mypy match the
+# running interpreter's stubs while `[tool.ruff] target-version = "py311"` and
+# the Python 3.11 CI leg enforce the `>=3.11` floor.
 files = ["src", "tests"]
 strict = true
 warn_unreachable = true

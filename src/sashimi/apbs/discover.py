@@ -6,10 +6,11 @@ it comes from a package manager (`brew install brewsci/bio/apbs`, `apt install
 apbs`, `micromamba install -c conda-forge apbs`) and `which` is the normal
 answer. The conda fallback is a courtesy for environments that still supply it.
 
-Nothing here pins a version — the expected 3.4.1 is asserted in the test suite
-and re-verified against the golden corpus, so a drifted system binary fails
-loudly with numbers rather than silently at import. The resolved path and
-version travel in `SolveResult.backend` and the diagnostics either way.
+Nothing here pins a version — the supported versions (3.4.1 and 3.5.0) are
+asserted in the test suite and re-verified against the golden corpus, so a
+drifted system binary fails loudly with numbers rather than silently at import.
+The resolved path and version travel in `SolveResult.backend` and the
+diagnostics either way.
 
 Every APBS invocation writes an `io.mc` log into the working directory,
 `--version` included, so the version probe runs inside a temp dir.
@@ -38,9 +39,9 @@ _VERSION_RE = re.compile(r"APBS\s+(\d+\.\d+\.\d+)")
 # names a command which fails is worse than no hint — the reader believes the
 # problem is their machine.
 _INSTALL_HINT = (
-    "Install it with `brew tap brewsci/bio && brew install brewsci/bio/apbs` (macOS), "
+    "Install it with `brew tap brewsci/bio && brew install brewsci/bio/apbs` (macOS, 3.4.1), "
     "`apt install apbs` (Ubuntu 24.04+ / Debian 12+), or `micromamba install -c "
-    "conda-forge apbs=3.4.1` (either, and what CI tests); or point $SASHIMI_APBS_PATH "
+    "conda-forge apbs=3.5.0` (recommended; 3.4.1 also supported); or point $SASHIMI_APBS_PATH "
     "at an existing binary. If you do not need APBS specifically, `debye` and `gb` "
     "run in this process and need no binary at all."
 )
@@ -65,9 +66,10 @@ class ApbsBinary:
         """Checksum of the binary that produced a result.
 
         Version alone is not provenance: distributions patch, and conda-forge,
-        Debian and Homebrew all ship builds calling themselves 3.4.1 that differ
-        observably (ROADMAP.md section 5). Cached per resolved path, since the
-        file cannot change under us without the path resolving elsewhere.
+        Debian and Homebrew all ship builds calling themselves the same version
+        (e.g. 3.4.1 or 3.5.0) that differ observably (ROADMAP.md section 5).
+        Cached per resolved path, since the file cannot change under us without
+        the path resolving elsewhere.
         """
         return _checksum(str(self.path))
 

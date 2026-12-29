@@ -54,8 +54,8 @@ MIN_ATOMS = 4
 
 # Below this, NanoShaper stops producing a mesh TABI-PB can solve on and the
 # run aborts with an uncaught C++ exception. Measured on ALA-GLY: 1.0 fails,
-# 1.5 succeeds. Note this is above `BoundaryElementRequest.mesh_density`'s
-# default of 1.0 — see `_density_hint`.
+# 1.5 succeeds. `BoundaryElementRequest.mesh_density` defaults to 1.5 to match
+# this floor; explicit requests below it get `_density_hint`.
 LOWEST_RELIABLE_MESH_DENSITY = 1.5
 
 _ENERGY_RE = re.compile(r"Solvation energy\s*=\s*([-+0-9.eE]+)\s*kJ/mol")
@@ -94,8 +94,8 @@ def _density_hint(mesh_density: float) -> str:
 
     Measured on ALA-GLY: `mesh_density` at or below 1.0 aborts with an uncaught
     C++ exception, 1.5 and above succeeds. The failure carries no clue of its
-    own, and the protocol's default is 1.0 — so without this the most likely
-    first call a caller makes ends in `terminating due to uncaught exception`.
+    own, so explicit requests below `LOWEST_RELIABLE_MESH_DENSITY` (the
+    `BoundaryElementRequest.mesh_density` default) get this hint.
     """
     if mesh_density >= LOWEST_RELIABLE_MESH_DENSITY:
         return ""

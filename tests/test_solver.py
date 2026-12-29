@@ -174,13 +174,14 @@ class TestPhase4Contract:
     """Provenance and request handling introduced by the protocol rewrite."""
 
     def test_provenance_carries_a_binary_checksum(self, ion, coarse):
-        """Version is not provenance: distributions patch, and three builds all
-        call themselves 3.4.1 while differing observably."""
+        """Version is not provenance: distributions patch, and different builds
+        calling themselves the same version (e.g. 3.4.1 or 3.5.0) differ observably."""
+        binary = discover_apbs()
         result = ApbsSolver().solve(FiniteDifferenceRequest(structure=ion, grid=coarse))
         sha = result.provenance.binary_sha256
         assert sha is not None
         assert len(sha) == 64
-        assert result.provenance.summary().startswith("apbs-3.4.1 sha256:")
+        assert result.provenance.summary().startswith(f"{binary.label} sha256:")
 
     def test_checksum_matches_the_binary_on_disk(self):
         binary = discover_apbs()

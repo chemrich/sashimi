@@ -2,14 +2,13 @@
 
 Notable changes to `sashimi-electro`. Versions follow [semantic
 versioning](https://semver.org/) in intent, but see the warning in
-[README.md](README.md): this is an alpha, and interfaces change without a
-deprecation period.
+[README.md](README.md): this is a beta, and interfaces may still change
+before 1.0 without a deprecation period.
 
-## Unreleased
+## 0.2.0 — 2026-12-29
 
-Alpha, so read the warning above: these are breaking changes and there is no
-deprecation period. Every number below was measured; where one replaces a
-number this project previously recorded, both are given.
+Promotes `sashimi-electro` from alpha to beta. Every number below was measured;
+where one replaces a number this project previously recorded, both are given.
 
 ### Fixed
 
@@ -38,6 +37,15 @@ number this project previously recorded, both are given.
   `n_points_excluded_as_solute` and says so loudly when that is zero. The same
   mismatch was fixed in `sashimi_potential_in_sphere` before this; this was its
   sibling.
+- **`sashimi_solve` always ignored `prefer` when omitted `backend` defaulted to
+  `"apbs"`.** `backend` now defaults to `None` so `prefer` governs selection
+  when `backend` is omitted, defaults to `"apbs"` when both are `None`, and
+  explicit `backend` always overrides `prefer`. Also falls back across
+  `diagnostics["spacing_achieved"]`, `diagnostics["spacing_achieved_a"]`, and
+  `stats["spacing"]` so `prefer="portable"` works with `debye`.
+- **`sashimi.prep` shadowed `sashimi.errors.PreparationFailed`.** Removed the
+  duplicate `PreparationFailed(SashimiError)` definition in `prep.py` and
+  re-exported the canonical `sashimi.errors.PreparationFailed(SolverError)`.
 
 ### Changed
 
@@ -80,6 +88,21 @@ number this project previously recorded, both are given.
   sampled path** (#104). A maximum over samples is a lower bound at any sample
   count, so it carries its own key there and the exact one is *absent* — a
   real number or a `KeyError`, never a quiet underestimate.
+- **`BoundaryElementRequest.mesh_density` default raised from `1.0` to `1.5`**,
+  matching TABI-PB's crash floor (`LOWEST_RELIABLE_MESH_DENSITY = 1.5`).
+- **Removed dead unregistered `src/sashimi/bem_stub.py`**; moved the test-local
+  `StubBemSolver` into `tests/test_bem_contract.py`.
+- **Deferred `sashimi.apbs.options` import in `sashimi.capabilities`** into the
+  `backend == "apbs"` branch so non-APBS capability checks do not import APBS
+  modules.
+- **Aligned Python to `3.12` with a `>=3.11` consumer floor.** `.python-version`
+  and CI use `3.12`; `requires-python = ">=3.11"`, `ruff` `target-version =
+  "py311"`, and the Python 3.11 CI leg enforce 3.11 compatibility (replacing two
+  PEP 695 functions in `bench.py` and `tests/helpers.py` and fixing five
+  `numpy 2.4.6` strict `mypy` `[no-any-return]` errors). `mypy` omits
+  `python_version` so it matches the running interpreter's NumPy stubs (`2.4.6`
+  on 3.11, `2.5.2` on 3.12+). CI adds a Python 3.11 leg and pins `apbs=3.5.0`.
+- **Status promoted from alpha (`0.1.0`) to beta (`0.2.0`).**
 
 ### Added
 
@@ -90,6 +113,17 @@ number this project previously recorded, both are given.
   is ambiguous at a dielectric interface.
 - **An exterior field evaluator that shares no construction with the lattice**
   (#98), and `sashimi.analytic.kirkwood_potential`'s referee behind it.
+- **APBS 3.5.0 support alongside 3.4.1.** `conda-forge` `apbs=3.5.0` is now the
+  recommended install and CI pin (available for `linux-64`, `osx-arm64`,
+  `linux-aarch64`, `osx-64`, and `win-64` on Python 3.11–3.15); `3.4.1` (e.g.
+  `brewsci/bio`) remains supported. Verified binary discovery, version parsing,
+  provenance hashing, DX output naming, `pytest -m apbs` (90/90), and
+  `sashimi corpus verify --tier standard` (75/75) on both versions.
+- **Compiled Numba kernels for `debye`'s three remaining surface-distance
+  loops** (`distance_radial`, `distance_seated`, and `union_gap`), bit-identical
+  to the pure-NumPy reference paths with `SASHIMI_NO_NUMBA` fallback. On `fas2`
+  at 1.0 Å (compiled vs NumPy): `radial_distance` 27.0×, `vertex_distance`
+  4.3×, `union_gap (reach=None)` 1.5×, `union_gap (reach=1.0)` 17.3×.
 
 ## 0.1.0 — 2026-08-27
 

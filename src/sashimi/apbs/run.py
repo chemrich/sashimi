@@ -70,8 +70,9 @@ def find_potential(work: Path) -> Path | None:
 
     Serial builds write `<stem>.dx`. Builds compiled with MPI support append
     the processing-element rank — `<stem>-PE0.dx` — even for a single-process
-    `mg-auto` run. Debian's apbs 3.4.1 does this and Homebrew's does not, so
-    the same version and the same input file produce different filenames on
+    `mg-auto` run. Debian's apbs 3.4.1 does this while Homebrew's 3.4.1 and the
+    official APBS 3.5.0 Darwin-arm64 release write `<stem>.dx`, so the same
+    version and the same input file can produce different filenames on
     different platforms. The contents are identical.
     """
     exact = work / f"{POTENTIAL_STEM}.dx"

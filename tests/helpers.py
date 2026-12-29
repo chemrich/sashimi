@@ -8,6 +8,7 @@ attribute access.
 
 import os
 from collections.abc import Callable
+from typing import TypeVar
 
 import pytest
 
@@ -15,6 +16,8 @@ from sashimi.errors import BackendUnavailable
 from sashimi.protocol import PotentialGrid, SolveResult, SurfacePotential
 
 __all__ = ["installed_or_skip", "surface", "volume"]
+
+T = TypeVar("T")
 
 
 def volume(result: SolveResult) -> PotentialGrid:
@@ -35,7 +38,7 @@ def surface(result: SolveResult) -> SurfacePotential:
     return mesh
 
 
-def installed_or_skip[T](discover: Callable[[], T], env_var: str) -> T:
+def installed_or_skip(discover: Callable[[], T], env_var: str) -> T:
     """A discovered binary, or a skip — but never a skip that hides a mistake.
 
     Absent is the normal case and skipping is right. Being *pointed at* a binary

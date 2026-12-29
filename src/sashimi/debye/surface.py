@@ -544,7 +544,7 @@ class _Bins:
     def __init__(self, points: FloatArray, cell: float) -> None:
         self.points = points
         self.cell = cell
-        self._origin = points.min(axis=0)
+        self._origin: FloatArray = np.asarray(points.min(axis=0), dtype=np.float64)
         keys = self.keys_of(points)
         self._order = np.lexsort((keys[:, 2], keys[:, 1], keys[:, 0]))
         ordered = keys[self._order]
@@ -556,8 +556,8 @@ class _Bins:
         # 906-atom protein — and a dict keyed by a Python tuple forces the
         # lookup, and therefore the bin walk, to happen one bin at a time in
         # Python. Encoded this way the whole walk is one `searchsorted`.
-        self._low_key = keys.min(axis=0)
-        self._high_key = keys.max(axis=0)
+        self._low_key: np.ndarray = np.asarray(keys.min(axis=0))
+        self._high_key: np.ndarray = np.asarray(keys.max(axis=0))
         extent = self._high_key - self._low_key + 1
         self._strides = np.array([extent[1] * extent[2], extent[2], 1], dtype=np.int64)
         self._codes = self._encode(ordered[starts])
@@ -604,7 +604,7 @@ class _Bins:
         return np.asarray((keys - self._low_key) @ self._strides)
 
     def keys_of(self, points: FloatArray) -> np.ndarray:
-        return np.floor((points - self._origin) / self.cell).astype(np.int64)
+        return np.asarray(np.floor((points - self._origin) / self.cell), dtype=np.int64)
 
     def _block(self, low: np.ndarray, high: np.ndarray) -> np.ndarray:
         """Every point in the inclusive range of bins from `low` to `high`.
@@ -957,6 +957,17 @@ def _radial_distance(
     probe.
     """
     coords, inflated = spheres.coords, spheres.inflated
+    if kernel.available():
+        kernel.distance_radial(
+            axes,
+            coords,
+            inflated,
+            spheres.testable_table,
+            shell,
+            nearest,
+            DEGENERATE,
+        )
+        return
     for index, (centre, radius) in enumerate(zip(coords, inflated, strict=True)):
         if radius <= 0.0:
             continue
@@ -1138,6 +1149,11 @@ def _vertex_distance(
         return
     best = np.full(len(nodes), np.inf, dtype=np.float64)
     bins = _Bins(seats, surface.probe if reach is None else reach)
+    if kernel.available():
+        kernel.distance_seated(nodes.points, bins, seats, best)
+        marked = nearest[nodes.index[0], nodes.index[1], nodes.index[2]]
+        nearest[nodes.index[0], nodes.index[1], nodes.index[2]] = np.minimum(marked, best)
+        return
     keys = bins.keys_of(nodes.points)
     order = np.lexsort((keys[:, 2], keys[:, 1], keys[:, 0]))
     ordered = keys[order]
@@ -1821,6 +1837,9 @@ def _union_gap(
     shape = tuple(len(axis) for axis in axes)
     if reach is None:
         gap = np.full(shape, np.inf, dtype=np.float64)
+        if kernel.available():
+            kernel.union_gap(axes, coords, radii, gap)
+            return gap
         for centre, radius in zip(coords, radii, strict=True):
             offsets = [(axes[axis] - centre[axis]) ** 2 for axis in range(DIMENSIONS)]
             squared = (
@@ -1830,6 +1849,9 @@ def _union_gap(
         return gap
 
     gap = np.full(shape, reach, dtype=np.float64)
+    if kernel.available():
+        kernel.union_gap(axes, coords, radii, gap, reach=reach)
+        return gap
     for centre, radius in zip(coords, radii, strict=True):
         window = []
         for axis in range(DIMENSIONS):

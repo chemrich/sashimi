@@ -49,12 +49,14 @@ from contextlib import suppress
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from sashimi import backends
 from sashimi.errors import SashimiError
 from sashimi.pqr import read_pqr
 from sashimi.protocol import GridSpec, SolventModel, SurfaceModel, System
+
+T = TypeVar("T")
 
 __all__ = [
     "CaseSpec",
@@ -218,7 +220,7 @@ class Comparison:
         }
 
 
-def measure[T](work: Callable[[], T], *, repeats: int, label: str) -> tuple[Measurement, T]:
+def measure(work: Callable[[], T], *, repeats: int, label: str) -> tuple[Measurement, T]:
     """Run `work` `repeats` times, keeping every CPU sample and the last result.
 
     `cpu_seconds` counts this process and its reaped children, so a subprocess

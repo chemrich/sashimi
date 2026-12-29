@@ -439,12 +439,36 @@ class TestPerBackendCost:
         assert any("at least 4 atoms" in p for p in report["problems"])
 
     def test_a_mesh_density_the_solver_aborts_on_is_refused(self):
-        """TABI-PB's abort below 1.5 is an uncaught C++ exception with no cause,
-        and `BoundaryElementRequest` still defaults to 1.0 — so the most obvious
-        first call is the one that fails unintelligibly."""
+        """TABI-PB's abort below 1.5 is an uncaught C++ exception with no cause.
+
+        `BoundaryElementRequest` defaults to 1.5, and an explicit request below
+        that floor is still refused up front before launching the solver."""
         report = validate_request(
             self.peptide(), solvent=self.molecular(), backend="tabipb", mesh_density=1.0
         )
 
         assert report["ok"] is False
         assert any("mesh_density" in p for p in report["problems"])
+
+    def test_capabilities_does_not_eagerly_import_apbs_options(self):
+        """Importing capabilities or validating `debye` must stay free of APBS options."""
+        import subprocess  # noqa: PLC0415
+        import sys  # noqa: PLC0415
+
+        script = (
+            "import sys\n"
+            "import sashimi.capabilities as caps\n"
+            "assert 'sashimi.apbs.options' not in sys.modules, 'imported at module load'\n"
+            "from pathlib import Path\n"
+            "from sashimi.pqr import read_pqr\n"
+            "pqr = read_pqr(Path('tests/data/ala-gly.pqr'))\n"
+            "caps.validate_request(pqr, backend='debye')\n"
+            "assert 'sashimi.apbs.options' not in sys.modules, 'imported for debye'\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"

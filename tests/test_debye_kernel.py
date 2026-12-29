@@ -586,3 +586,201 @@ def test_the_distance_reaches_past_the_probe_where_the_boolean_twin_stops():
         f"only {beyond} nodes lie between one probe and the fill, so a kernel "
         "that culled at the probe would be nearly indistinguishable here"
     )
+
+
+def _assert_bit_identical(reference: np.ndarray, compiled: np.ndarray, label: str) -> None:
+    """Assert `np.array_equal` and report the exact ulp delta on failure."""
+    if np.array_equal(reference, compiled):
+        return
+    moved = np.flatnonzero(reference != compiled)
+    ulps = np.abs(reference.view(np.int64) - compiled.view(np.int64))
+    raise AssertionError(
+        f"{label}: {len(moved)} of {reference.size} nodes differ, max {ulps.max()} ulp; "
+        f"first at flat index {moved[0]}: reference {reference.ravel()[moved[0]]!r} "
+        f"compiled {compiled.ravel()[moved[0]]!r}"
+    )
+
+
+@needs_numba
+@pytest.mark.parametrize(
+    ("structure", "resolution"),
+    [(PEPTIDE, 0.5), ("tests/data/apbs-examples/fas2.pqr", 1.0)],
+)
+@pytest.mark.parametrize("model", [SurfaceModel.MOLECULAR, SurfaceModel.VAN_DER_WAALS])
+def test_the_compiled_radial_distance_agrees_to_the_last_bit(
+    structure: str, resolution: float, model: SurfaceModel, monkeypatch
+):
+    """`_radial_distance` down both paths on real geometry, to the last bit."""
+    pqr = read_pqr(structure)
+    solvent = SolventModel(surface_model=model)
+    surface = ReducedSurface(pqr, solvent)
+    axes = axis_coordinates(size_grid(pqr, GridSpec(resolution=resolution, padding=10.0)))
+    inflated = pqr.radii + surface.probe
+    shell = surface_module.inside_union_of_spheres(axes, pqr.coords, inflated)
+    far = 2.0 * (surface.probe if surface.probe > 0.0 else float(np.max(pqr.radii)))
+
+    def build():
+        nearest = np.where(shell, far, 0.0).astype(np.float64)
+        surface_module._radial_distance(axes, surface.spheres, shell, nearest)
+        return nearest
+
+    reference, compiled = _both_ways(monkeypatch, build)
+    lowered = int((shell & (reference < far)).sum())
+    assert lowered > 100, f"only {lowered} nodes lowered by _radial_distance; test is vacuous"
+    # Non-vacuity for the `span < radius` guard: ensure the shell genuinely has
+    # nodes left untouched at `far` (either blocked or at/beyond the sphere edge).
+    untouched = int((shell & (reference == far)).sum())
+    assert untouched > 0, "no shell node remained at `far`, so the early-out/bound is unexercised"
+    _assert_bit_identical(reference, compiled, f"radial_distance({structure}, {model.value})")
+
+
+@needs_numba
+@pytest.mark.parametrize(
+    ("structure", "resolution"),
+    [(PEPTIDE, 0.5), ("tests/data/apbs-examples/fas2.pqr", 1.0)],
+)
+@pytest.mark.parametrize("model", [SurfaceModel.MOLECULAR, SurfaceModel.VAN_DER_WAALS])
+def test_the_compiled_vertex_distance_agrees_to_the_last_bit(
+    structure: str, resolution: float, model: SurfaceModel, monkeypatch
+):
+    """`_vertex_distance` down both paths on real geometry, to the last bit."""
+    pqr = read_pqr(structure)
+    solvent = SolventModel(surface_model=model)
+    surface = ReducedSurface(pqr, solvent)
+    axes = axis_coordinates(size_grid(pqr, GridSpec(resolution=resolution, padding=10.0)))
+    inflated = pqr.radii + surface.probe
+    shell = surface_module.inside_union_of_spheres(axes, pqr.coords, inflated)
+    reach = 2.0 * surface.probe if surface.probe > 0.0 else float(np.max(pqr.radii))
+    far = 2.0 * reach
+
+    def build():
+        nearest = np.where(shell, far, 0.0).astype(np.float64)
+        surface_module._vertex_distance(axes, surface, shell, nearest, reach=reach)
+        return nearest
+
+    reference, compiled = _both_ways(monkeypatch, build)
+    lowered = int((shell & (reference < far)).sum())
+    assert lowered > 100, f"only {lowered} nodes lowered by _vertex_distance; test is vacuous"
+    _assert_bit_identical(reference, compiled, f"vertex_distance({structure}, {model.value})")
+
+
+@needs_numba
+def test_vertex_distance_lowers_nodes_left_by_radial_and_toroidal(monkeypatch):
+    """Non-vacuity guard: seats genuinely win nodes in the real `signed_gap` pipeline."""
+    pqr = read_pqr("tests/data/apbs-examples/fas2.pqr")
+    solvent = SolventModel(surface_model=SurfaceModel.MOLECULAR)
+    surface = ReducedSurface(pqr, solvent)
+    axes = axis_coordinates(size_grid(pqr, GridSpec(resolution=1.0, padding=10.0)))
+    shell = surface_module.inside_union_of_spheres(axes, pqr.coords, pqr.radii + surface.probe)
+    far = 2.0 * surface.probe
+
+    before = np.where(shell, far, 0.0).astype(np.float64)
+    surface_module._radial_distance(axes, surface.spheres, shell, before)
+    surface_module._toroidal_distance(axes, surface, shell, before, reach=far)
+
+    def build():
+        after = before.copy()
+        surface_module._vertex_distance(axes, surface, shell, after, reach=far)
+        return after
+
+    reference, compiled = _both_ways(monkeypatch, build)
+    improved = int((reference < before).sum())
+    assert improved > 0, "seats lowered no node beyond radial+toroidal on fas2"
+    _assert_bit_identical(reference, compiled, "vertex_distance(after radial+toroidal, fas2)")
+
+
+@needs_numba
+@pytest.mark.parametrize(
+    ("structure", "resolution"),
+    [(PEPTIDE, 0.5), ("tests/data/apbs-examples/fas2.pqr", 1.0)],
+)
+@pytest.mark.parametrize("reach", [None, 0.5, 1.0])
+def test_the_compiled_union_gap_agrees_to_the_last_bit(
+    structure: str, resolution: float, reach: float | None, monkeypatch
+):
+    """`_union_gap` down both paths for both unclamped and windowed calls."""
+    pqr = read_pqr(structure)
+    axes = axis_coordinates(size_grid(pqr, GridSpec(resolution=resolution, padding=10.0)))
+
+    reference, compiled = _both_ways(
+        monkeypatch,
+        lambda: surface_module._union_gap(axes, pqr.coords, pqr.radii, reach=reach),
+    )
+    assert int((reference < 0.0).sum()) > 100, "no interior nodes; test is vacuous"
+    assert int((reference > 0.0).sum()) > 100, "no exterior nodes; test is vacuous"
+    if reach is not None:
+        assert int((reference == reach).sum()) > 100, (
+            "no nodes clamped at `reach`; windowing branch is unexercised"
+        )
+    _assert_bit_identical(reference, compiled, f"union_gap({structure}, reach={reach})")
+
+
+@needs_numba
+@pytest.mark.parametrize("reach", [None, 1.5])
+def test_union_gap_does_not_skip_zero_radius_atoms(reach: float | None, monkeypatch):
+    """Control guard: unlike `mark_union`, `union_gap` includes zero-radius atoms.
+
+    Copying `if radius <= 0.0: continue` from `_compiled_union` into
+    `_compiled_union_gap` would leave a zero-radius atom's grid at `inf`/`reach`.
+    """
+    axes = [np.linspace(-2.0, 2.0, 9), np.linspace(-2.0, 2.0, 9), np.linspace(-2.0, 2.0, 9)]
+    coords = np.array([[0.0, 0.0, 0.0]], dtype=np.float64)
+    radii = np.array([0.0], dtype=np.float64)
+
+    reference, compiled = _both_ways(
+        monkeypatch,
+        lambda: surface_module._union_gap(axes, coords, radii, reach=reach),
+    )
+    fill = np.inf if reach is None else reach
+    assert int((reference < fill).sum()) > 0, "zero-radius atom contributed nothing in reference"
+    assert reference[4, 4, 4] == 0.0
+    _assert_bit_identical(reference, compiled, f"union_gap(zero-radius, reach={reach})")
+
+
+@needs_numba
+def test_distance_radial_excludes_bounding_box_corners_outside_sphere(monkeypatch):
+    """Control guard: `_radial_distance` must exclude `span >= radius`.
+
+    Omitting that check from `_compiled_distance_radial` writes negative
+    `radius - span` distances at box corners outside the sphere.
+    """
+    axes = [np.linspace(-1.5, 1.5, 7), np.linspace(-1.5, 1.5, 7), np.linspace(-1.5, 1.5, 7)]
+    coords = np.array([[0.0, 0.0, 0.0]], dtype=np.float64)
+    radii = np.array([1.0], dtype=np.float64)
+    shell = np.ones((7, 7, 7), dtype=bool)
+    far = 5.0
+    testable = (
+        np.zeros(0, dtype=np.int64),
+        np.zeros(1, dtype=np.int64),
+        np.zeros(1, dtype=np.int64),
+    )
+
+    def build():
+        nearest = np.full((7, 7, 7), far, dtype=np.float64)
+        if kernel.available():
+            kernel.distance_radial(
+                axes, coords, radii, testable, shell, nearest, surface_module.DEGENERATE
+            )
+            return nearest
+        spheres = surface_module._Spheres(
+            coords=coords,
+            inflated=radii,
+            neighbours=[[]],
+            probe=0.0,
+            testable=[np.zeros(0, dtype=np.int64)],
+        )
+        surface_module._radial_distance(axes, spheres, shell, nearest)
+        return nearest
+
+    reference, compiled = _both_ways(monkeypatch, build)
+    assert np.all(reference > 0.0), "reference produced non-positive radial distance"
+    assert reference[3, 3, 3] == far, "degenerate centre node was not skipped"
+    assert reference[1, 1, 1] == far, "bounding-box corner with span >= radius was not skipped"
+    _assert_bit_identical(reference, compiled, "distance_radial(single sphere bounds)")
+
+
+def test_new_kernels_are_exported_in_all():
+    """The three new kernel entry points are part of `kernel.__all__`."""
+    for name in ("distance_radial", "distance_seated", "union_gap"):
+        assert name in kernel.__all__
+        assert callable(getattr(kernel, name))

@@ -95,11 +95,14 @@ __all__ = [
     "decide_radial",
     "decide_rims",
     "decide_seated",
+    "distance_radial",
     "distance_rims",
+    "distance_seated",
     "enumerate_rims",
     "mark_union",
     "neighbour_lists",
     "probe_seats",
+    "union_gap",
     "why_unavailable",
 ]
 
@@ -715,6 +718,116 @@ def decide_radial(  # noqa: PLR0917 — mirrors the reference loop's inputs
     )
 
 
+@cache
+def _compiled_distance_radial() -> Any:
+    """The distance twin of `_compiled_radial`. Built once, lazily."""
+    from numba import njit  # noqa: PLC0415 — the whole point is that this is lazy
+
+    @njit(cache=True, fastmath=False, nogil=True)
+    def kernel(  # type: ignore[no-untyped-def]  # noqa: PLR0917, PLR0912
+        first_axis,
+        second_axis,
+        third_axis,
+        shell,
+        nearest,
+        coords,
+        inflated,
+        test_flat,
+        test_offset,
+        test_count,
+        degenerate,
+    ):  # pragma: no cover - compiled; exercised through `distance_radial`
+        """One atom per iteration, lowering `nearest` to `radius - span`.
+
+        Unlike `_compiled_radial`, two lines differ intentionally:
+        - No `reachable` early-out: a minimum must offer every atom reaching a
+          node, not stop at the first.
+        - `span >= radius` is excluded (matching `usable = (span > DEGENERATE)
+          & (span < radius)` in `surface._radial_distance`), because the
+          axis-aligned window includes corners outside the sphere where
+          `radius - span` would be negative.
+
+        Every floating-point operation matches the reference order: left-to-right
+        sum of `x * x` squares, and `centre + radius * offset / span` with the
+        multiply before the divide.
+        """
+        atoms = coords.shape[0]
+        for atom in range(atoms):
+            radius = inflated[atom]
+            if radius <= 0.0:
+                continue
+            cx, cy, cz = coords[atom, 0], coords[atom, 1], coords[atom, 2]
+            lo0 = np.searchsorted(first_axis, cx - radius, "left")
+            hi0 = np.searchsorted(first_axis, cx + radius, "right")
+            if lo0 >= hi0:
+                continue
+            lo1 = np.searchsorted(second_axis, cy - radius, "left")
+            hi1 = np.searchsorted(second_axis, cy + radius, "right")
+            if lo1 >= hi1:
+                continue
+            lo2 = np.searchsorted(third_axis, cz - radius, "left")
+            hi2 = np.searchsorted(third_axis, cz + radius, "right")
+            if lo2 >= hi2:
+                continue
+
+            first_blocker = test_offset[atom]
+            last_blocker = first_blocker + test_count[atom]
+            for i in range(lo0, hi0):
+                ox = first_axis[i] - cx
+                for j in range(lo1, hi1):
+                    oy = second_axis[j] - cy
+                    for k in range(lo2, hi2):
+                        if not shell[i, j, k]:
+                            continue
+                        oz = third_axis[k] - cz
+                        span = np.sqrt(ox * ox + oy * oy + oz * oz)
+                        if span <= degenerate or span >= radius:
+                            continue
+                        px = cx + radius * ox / span
+                        py = cy + radius * oy / span
+                        pz = cz + radius * oz / span
+                        legal = True
+                        for b in range(first_blocker, last_blocker):
+                            other = test_flat[b]
+                            ax = px - coords[other, 0]
+                            ay = py - coords[other, 1]
+                            az = pz - coords[other, 2]
+                            if ax * ax + ay * ay + az * az < inflated[other] * inflated[other]:
+                                legal = False
+                                break
+                        if legal:
+                            apart = radius - span
+                            nearest[i, j, k] = min(nearest[i, j, k], apart)
+
+    return kernel
+
+
+def distance_radial(  # noqa: PLR0917 — mirrors the reference loop's inputs
+    axes: list[FloatArray],
+    coords: FloatArray,
+    inflated: FloatArray,
+    testable: tuple[np.ndarray, np.ndarray, np.ndarray],
+    shell: np.ndarray,
+    nearest: FloatArray,
+    degenerate: float,
+) -> None:
+    """Nearest legal radial projection per node, as a distance. Mutates `nearest`."""
+    test_flat, test_offset, test_count = testable
+    _compiled_distance_radial()(
+        np.ascontiguousarray(axes[0]),
+        np.ascontiguousarray(axes[1]),
+        np.ascontiguousarray(axes[2]),
+        shell,
+        nearest,
+        np.ascontiguousarray(coords),
+        np.ascontiguousarray(inflated),
+        test_flat,
+        test_offset,
+        test_count,
+        float(degenerate),
+    )
+
+
 def decide_seated(
     points: FloatArray,
     bins: Any,
@@ -737,6 +850,99 @@ def decide_seated(
         np.ascontiguousarray(seats),
         float(radius),
         hit,
+    )
+
+
+@cache
+def _compiled_distance_seated() -> Any:
+    """The distance twin of `_compiled_seated`. Built once, lazily."""
+    from numba import njit  # noqa: PLC0415 — the whole point is that this is lazy
+
+    @njit(cache=True, fastmath=False, nogil=True)
+    def kernel(  # type: ignore[no-untyped-def]  # noqa: PLR0917
+        points,
+        order,
+        starts,
+        stops,
+        codes,
+        low_key,
+        high_key,
+        strides,
+        bin_origin,
+        cell,
+        seats,
+        best,
+    ):  # pragma: no cover - compiled; exercised through `distance_seated`
+        """Distance to the nearest seat in each node's 27-bin neighbourhood.
+
+        Mirrors `surface._vertex_distance`: every seat in the 27 bins around the
+        node's key (clipped to the occupied extent) is tested with no radius
+        cutoff, keeping the minimum squared distance before a single `sqrt` per
+        node. Because IEEE 754 `sqrt` is monotonic for non-negative inputs,
+        `sqrt(min(d2))` is bit-identical to `min(sqrt(d2))`.
+        """
+        for node in range(points.shape[0]):
+            px, py, pz = points[node, 0], points[node, 1], points[node, 2]
+            key0 = int(np.floor((px - bin_origin[0]) / cell))
+            key1 = int(np.floor((py - bin_origin[1]) / cell))
+            key2 = int(np.floor((pz - bin_origin[2]) / cell))
+            lo0 = max(key0 - 1, low_key[0])
+            hi0 = min(key0 + 1, high_key[0])
+            lo1 = max(key1 - 1, low_key[1])
+            hi1 = min(key1 + 1, high_key[1])
+            lo2 = max(key2 - 1, low_key[2])
+            hi2 = min(key2 + 1, high_key[2])
+            if lo0 > hi0 or lo1 > hi1 or lo2 > hi2:
+                continue
+            found = False
+            best_sq = np.inf
+            for i in range(lo0, hi0 + 1):
+                for j in range(lo1, hi1 + 1):
+                    for k in range(lo2, hi2 + 1):
+                        code = (
+                            (i - low_key[0]) * strides[0]
+                            + (j - low_key[1]) * strides[1]
+                            + (k - low_key[2]) * strides[2]
+                        )
+                        at = np.searchsorted(codes, code)
+                        if at >= codes.shape[0] or codes[at] != code:
+                            continue
+                        for slot in range(starts[at], stops[at]):
+                            seat = order[slot]
+                            dx = px - seats[seat, 0]
+                            dy = py - seats[seat, 1]
+                            dz = pz - seats[seat, 2]
+                            squared = dx * dx + dy * dy + dz * dz
+                            if squared < best_sq:
+                                best_sq = squared
+                                found = True
+            if found:
+                apart = np.sqrt(best_sq)
+                best[node] = min(best[node], apart)
+
+    return kernel
+
+
+def distance_seated(
+    points: FloatArray,
+    bins: Any,
+    seats: FloatArray,
+    best: FloatArray,
+) -> None:
+    """Nearest seat distance in each node's 27-bin neighbourhood. Mutates `best`."""
+    _compiled_distance_seated()(
+        np.ascontiguousarray(points),
+        bins.order,
+        bins.starts,
+        bins.stops,
+        bins.codes,
+        bins.low_key,
+        bins.high_key,
+        bins.strides,
+        bins.bin_origin,
+        bins.cell,
+        np.ascontiguousarray(seats),
+        best,
     )
 
 
@@ -1296,4 +1502,83 @@ def mark_union(
         np.ascontiguousarray(coords),
         np.ascontiguousarray(radii),
         mask,
+    )
+
+
+@cache
+def _compiled_union_gap() -> Any:
+    """Build the union-gap kernel once. Same laziness as `_compiled`."""
+    from numba import njit  # noqa: PLC0415 — the whole point is that this is lazy
+
+    @njit(cache=True, fastmath=False, nogil=True)
+    def kernel(  # type: ignore[no-untyped-def]  # noqa: PLR0917
+        first_axis,
+        second_axis,
+        third_axis,
+        coords,
+        radii,
+        windowed,
+        reach,
+        gap,
+    ):  # pragma: no cover - compiled; exercised through `union_gap`
+        """Minimum `|x - c_i| - r_i` across spheres. Mutates `gap`.
+
+        Unlike `_compiled_union`, zero-radius atoms are NOT skipped: a
+        zero-radius charged atom contributes its Euclidean distance `|x - c_i|`
+        to the union-gap bound in `surface._union_gap`. When `windowed` is true,
+        each sphere is clamped to `radius + reach` per axis with the exact
+        `searchsorted` bounds of the reference; when false (`reach is None`),
+        every sphere sweeps the whole lattice.
+        """
+        n0 = first_axis.shape[0]
+        n1 = second_axis.shape[0]
+        n2 = third_axis.shape[0]
+        for atom in range(coords.shape[0]):
+            radius = radii[atom]
+            cx, cy, cz = coords[atom, 0], coords[atom, 1], coords[atom, 2]
+            if windowed:
+                span = radius + reach
+                lo0 = np.searchsorted(first_axis, cx - span, "left")
+                hi0 = np.searchsorted(first_axis, cx + span, "right")
+                lo1 = np.searchsorted(second_axis, cy - span, "left")
+                hi1 = np.searchsorted(second_axis, cy + span, "right")
+                lo2 = np.searchsorted(third_axis, cz - span, "left")
+                hi2 = np.searchsorted(third_axis, cz + span, "right")
+                if lo0 >= hi0 or lo1 >= hi1 or lo2 >= hi2:
+                    continue
+            else:
+                lo0, hi0 = 0, n0
+                lo1, hi1 = 0, n1
+                lo2, hi2 = 0, n2
+            for i in range(lo0, hi0):
+                dx = first_axis[i] - cx
+                dx2 = dx * dx
+                for j in range(lo1, hi1):
+                    dy = second_axis[j] - cy
+                    plane = dx2 + dy * dy
+                    for k in range(lo2, hi2):
+                        dz = third_axis[k] - cz
+                        dist = np.sqrt(plane + dz * dz) - radius
+                        gap[i, j, k] = min(gap[i, j, k], dist)
+
+    return kernel
+
+
+def union_gap(
+    axes: list[FloatArray],
+    coords: FloatArray,
+    radii: FloatArray,
+    gap: FloatArray,
+    reach: float | None = None,
+) -> None:
+    """Minimum `|x - c_i| - r_i` across spheres (windowed when `reach` is set). Mutates `gap`."""
+    _compiled_union_gap()(
+        np.ascontiguousarray(axes[0]),
+        np.ascontiguousarray(axes[1]),
+        np.ascontiguousarray(axes[2]),
+        np.ascontiguousarray(coords),
+        np.ascontiguousarray(radii),
+        reach is not None,
+        0.0 if reach is None else float(reach),
+        gap,
     )

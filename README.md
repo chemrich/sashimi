@@ -3,35 +3,30 @@
 *Thinly sliced Poisson: a maintained wrapper around APBS for biomolecular electrostatics.*
 
 > [!WARNING]
-> **This is a work in progress. It is not ready to be depended on.**
+> **This is a beta release. Interfaces may still change before 1.0.**
 >
-> `sashimi-electro` 0.1.0 is on PyPI so the work can be *installed and read*,
-> not because it is finished. Concretely:
+> `sashimi-electro` 0.2.0 is on PyPI as a beta — usable for real workflows and
+> cross-validation, while still evolving ahead of 1.0. Concretely:
 >
-> - **This is an alpha.** 0.1.0 is the first upload, there is no support, and
->   [the changelog](CHANGELOG.md) starts there.
-> - **Interfaces change without notice.** There is no deprecation period and no
->   compatibility promise between any two releases.
-> - **The numbers in here are research notes, not validated results.** They are
->   measured and they are recorded honestly — including the ones that turned out
->   to be wrong, which are left in with their corrections — but none of it has
+> - **This is a beta.** See [the changelog](CHANGELOG.md) for what changed from
+>   the 0.1.0 alpha.
+> - **Interfaces may still change before 1.0** without a formal deprecation
+>   period.
+> - **The numbers in here are research notes, not peer-reviewed results.** They
+>   are measured and recorded honestly — including the ones that turned out to
+>   be wrong, which are left in with their corrections — but none of it has
 >   been reviewed by anyone but its author.
 > - **Whole phases of [ROADMAP.md](ROADMAP.md) are unbuilt**, and the shipped
 >   protocol knowingly diverges from the target in §4.1.
->
-> **Do not use this for science you intend to publish**, and do not build
-> anything on top of it yet. If it is useful to you anyway, treat it as a
-> starting point you have adopted rather than a dependency you can expect to be
-> maintained for you.
 
 It is distributed as **`sashimi-electro`** and imported as **`sashimi`** — the
 plain `sashimi` name on PyPI belongs to an unrelated, dormant library, so the
 install name and the import name differ.
 
 Computes electrostatic potential maps and polar solvation energies from charged
-structures, using the [APBS](https://www.poissonboltzmann.org/) 3.4.1 binary
-as its solver backend. APBS is never vendored, patched, or built from source —
-it comes from your system package manager.
+structures, using the [APBS](https://www.poissonboltzmann.org/) 3.5.0 binary
+(3.4.1 is also supported) as its solver backend. APBS is never vendored,
+patched, or built from source — it comes from your system package manager.
 
 ```python
 from sashimi import FiniteDifferenceRequest, GridSpec, SolventModel
@@ -74,8 +69,8 @@ are phase 6 of [ROADMAP.md](ROADMAP.md) and are not built yet. Install it from
 your system package manager:
 
 ```sh
-# Recommended — same channel and build CI tests against, linux-64 and osx-arm64
-micromamba create -n apbs -c conda-forge apbs=3.4.1
+# Recommended — same channel and build CI tests against (linux-64, osx-arm64, linux-aarch64, osx-64, win-64; py311-py315)
+micromamba create -n apbs -c conda-forge apbs=3.5.0
 export SASHIMI_APBS_PATH="$(micromamba run -n apbs which apbs)"
 ```
 
@@ -84,7 +79,8 @@ nothing Python here, it just fetches one binary. If you would rather use a
 system package manager:
 
 ```sh
-brew tap brewsci/bio && brew install brewsci/bio/apbs   # macOS, native arm64
+# macOS, native arm64 (currently ships 3.4.1, still supported)
+brew tap brewsci/bio && brew install brewsci/bio/apbs
 sudo apt install apbs    # Ubuntu 24.04+ / Debian 12+ (22.04 has only 3.0.0)
 ```
 
@@ -111,8 +107,8 @@ uv run pytest -m "not apbs"   # skips everything needing the binary
 
 ### If you are doing real electrostatics with `debye`, install the extra
 
-**`debye` — the built-in solver that needs no binary at all — is three to four
-times faster with `sashimi-electro[fast]`, and you probably want it if you are
+**`debye` — the built-in solver that needs no binary at all — is significantly
+faster with `sashimi-electro[fast]`, and you probably want it if you are
 working on proteins rather than peptides.**
 
 ```sh
@@ -127,15 +123,19 @@ structure and never notice the difference.
 
 What it buys, and where. Nearly all of a `debye` solve is geometry — building
 the solvent-excluded surface and then classifying grid points against it — and
-the extra swaps eight loops for compiled ones: the three classification families
-(9x, 17x, 28x) and the three construction steps that feed them (6-10x on the
+the extra swaps eleven loops for compiled ones: the three classification families
+(9x, 17x, 28x), the three construction steps that feed them (6-10x on the
 probe seats, ~12x on the rims, and 93-116x on the neighbour search, which was a
-numpy call per candidate atom pair), plus the union test the ion-exclusion
-region takes on every solve except the one M3a left on the lattice dilation, and
-its signed-distance twin, which the sub-cell dielectric ramp reads. *Those last
-two landed after the table below was taken, so it is a six-kernel measurement
-and understates today's extra.* Measured on this machine, CPU seconds at
-1.0 Å, interleaved and best of three:
+numpy call per candidate atom pair), the union test the ion-exclusion region
+takes on every solve except the one M3a left on the lattice dilation, its
+signed-distance twin (which the sub-cell dielectric ramp reads), and — added in
+0.2.0 — `distance_radial` (27.0x), `distance_seated` (4.3x), and `union_gap`
+(1.5x full-lattice, 17.3x windowed) measured on `fas2` at 1.0 Å. *The table
+below is an earlier six-kernel measurement before the union, signed-distance,
+M9 strided-face, and 0.2.0 distance kernels landed.* Post-M9, `serum-albumin`
+(18,242 atoms, 1.0 Å) runs in **17.9 s** with `[fast]` (down from 30.0 s
+pre-M9; the original 3-family port alone measured 1.73x on a whole solve).
+Measured on this machine, CPU seconds at 1.0 Å, interleaved and best of three:
 
 | structure | pure numpy | with the extra | |
 |---|---|---|---|
@@ -162,12 +162,13 @@ and `on` work too; `false`, `0`, `no` and `off` leave it on).
 Nothing else in sashimi is affected — APBS, DelPhi, TABI-PB and `gb` do not use
 it, and `debye` is correct without it, only slower.
 
-Both package managers above ship exactly the 3.4.1 this project is frozen
-against — but unlike a lockfile, neither *holds* it there. `tests/test_corpus.py`
-is what replaces that pin: it asserts the discovered version and re-solves the
-Born ion against checked-in energies and probe values. If a `brew upgrade`
-moves APBS underneath you, that test tells you in kJ/mol. Regenerate the corpus
-deliberately with `sashimi corpus build --force` — never to turn a red test green.
+conda-forge ships `apbs=3.5.0` (recommended) and `brewsci/bio` ships `3.4.1`,
+both supported — but unlike a lockfile, neither *holds* the version there.
+`tests/test_corpus.py` is what replaces that pin: it asserts the discovered
+version is supported and re-solves the Born ion against checked-in energies and
+probe values. If a `brew upgrade` moves APBS underneath you, that test tells
+you in kJ/mol. Regenerate the corpus deliberately with
+`sashimi corpus build --force` — never to turn a red test green.
 
 ## Development
 
@@ -292,7 +293,7 @@ dependency:
 export SASHIMI_DELPHI_PATH=/path/to/delphicpp_release
 
 # or the same lab's pure-Python reimplementation, which installs anywhere
-uv venv --python 3.13 .pydelphi
+uv venv --python 3.12 .pydelphi
 uv pip install --python .pydelphi/bin/python git+https://github.com/shaileshp51/pyDelPhi
 export SASHIMI_DELPHI_PATH="$PWD/.pydelphi/bin/pydelphi-static"
 ```
@@ -300,7 +301,7 @@ export SASHIMI_DELPHI_PATH="$PWD/.pydelphi/bin/pydelphi-static"
 pyDelPhi is driven as a subprocess and never imported: it is AGPL-3.0 where
 sashimi is MIT, and that is the boundary APBS already sits behind. The C++ build
 is faster and additionally supports a van der Waals boundary; pyDelPhi needs no
-compiler and runs anywhere, including `linux-aarch64`, where no APBS exists.
+compiler and runs anywhere.
 
 **The backends do not agree about which surface models exist**, and surfacing
 that is the most useful thing a second backend does. `sashimi_capabilities`
@@ -316,8 +317,9 @@ See [ROADMAP.md](ROADMAP.md) for the full design and phasing.
 
 ## Status
 
-Phases 0–5, 7 and 8 are done — 0.1.0 is the phase 5 release, and phase 8 is
-the clean-room solver. The core
+Phases 0–5, 7 and 8 are done — 0.2.0 promotes the package from alpha to beta
+with APBS 3.5.0 support, aligned Python 3.12 (`>=3.11` floor), the remaining
+compiled `debye` surface-distance kernels, and Stage A fixes. The core
 library is validated against the closed-form Born ion, converging monotonically
 as the grid refines (0.62% → 0.11% → 0.02% at 0.41 / 0.20 / 0.16 Å spacing).
 
@@ -438,7 +440,7 @@ what they want from the answer but not which program gives it:
 |---|---|---|
 | `fast` | APBS | 12.4 s where pyDelPhi is 27.3 s at 1,156 residues, and it answers every surface model |
 | `stable` | pyDelPhi | least sensitive to where the lattice falls — 0.15–0.52% under rigid rotation against APBS's 0.42–1.07%, measured on a *coarser* grid in every comparison |
-| `portable` | debye | ships with sashimi, no install step; the only option on `linux-aarch64`, where conda-forge has no APBS |
+| `portable` | debye | ships with sashimi, no install step; works anywhere without a compiled solver binary |
 
 **It resolves against what is installed *and* what the request needs.** pyDelPhi
 has no van der Waals boundary, so `prefer="stable"` on one falls through to
@@ -495,6 +497,6 @@ and `bench` exits non-zero when they differ. An answer-preserving change is held
 to *bit*-identical, not to a tolerance — which is the bar the batched surface
 work in M7 was held to, and met.
 
-Released as `sashimi-electro` 0.1.0. See [ROADMAP.md](ROADMAP.md) for where
+Released as `sashimi-electro` 0.2.0. See [ROADMAP.md](ROADMAP.md) for where
 this is heading — it is the single planning document, covering the protocol, the
 multi-backend future, distribution and `debye`.

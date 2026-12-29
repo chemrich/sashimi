@@ -119,10 +119,11 @@ def test_a_denser_mesh_produces_more_vertices(binary, peptide):
 
 
 def test_a_too_coarse_mesh_names_mesh_density_as_the_cause(binary, peptide):
-    """The protocol's default mesh_density is 1.0, and TABI-PB aborts below 1.5.
+    """TABI-PB aborts below mesh_density 1.5 with an uncaught C++ exception.
 
-    The abort is an uncaught C++ exception carrying no clue, so the likeliest
-    first call a caller makes would otherwise fail unintelligibly.
+    `BoundaryElementRequest.mesh_density` defaults to 1.5 to avoid that floor,
+    and an explicit request below it (1.0 here) must name `mesh_density` as the
+    likeliest cause.
     """
     with pytest.raises(SolverError, match="mesh_density"):
         TabipbSolver().solve(_request(peptide, mesh_density=1.0))

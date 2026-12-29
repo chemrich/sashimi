@@ -20,9 +20,8 @@ from __future__ import annotations
 
 import dataclasses
 from collections import Counter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from sashimi.apbs.options import ApbsOptions, resolve_surface
 from sashimi.artifacts import describe_cleanup, estimated_dx_bytes
 from sashimi.backends import (
     IMPLEMENTED_EQUATIONS,
@@ -41,6 +40,9 @@ from sashimi.protocol import (
     SurfaceModel,
     System,
 )
+
+if TYPE_CHECKING:
+    from sashimi.apbs.options import ApbsOptions
 
 __all__ = [
     "UNITS",
@@ -65,9 +67,10 @@ def comparable_surface_models() -> list[str]:
     """Surface models on which two or more installed backends could be compared.
 
     The precondition for a cross-solver spread being a solver disagreement
-    rather than a modelling one (ROADMAP.md section 8). It is frequently empty,
-    for two quite different reasons: APBS and pyDelPhi have no surface model in
-    common at all, and a single backend has nothing to be compared *with*.
+    rather than a modelling one (ROADMAP.md section 8). It can be empty when
+    installed backends share no surface model, or when a single backend has
+    nothing to be compared *with*. (APBS and pyDelPhi do share `molecular`,
+    though pyDelPhi lacks `van-der-waals` and `smoothed-molecular`.)
 
     The second case is why this counts backends rather than reporting whatever
     a lone one supports. A single APBS trivially "shares" all three of its
@@ -243,8 +246,8 @@ def validate_request(
 
     `backend` is checked for two things a caller can only otherwise discover by
     running it: whether it is installed, and whether it supports the surface
-    model asked for. That second one is where a chosen backend refuses — three
-    of the four decline `smoothed-molecular`, and the refusal arrives after the
+    model asked for. That second one is where a chosen backend refuses — four
+    of the five decline `smoothed-molecular`, and the refusal arrives after the
     structure has been prepared. The default no longer walks into it: it is
     `molecular`, which every backend supports.
 
@@ -263,7 +266,6 @@ def validate_request(
     """
     grid = grid or GridSpec()
     solvent = solvent or SolventModel()
-    options = options or ApbsOptions()
     entry = get(backend)
     # `mesh_density=None` means "whatever the protocol defaults to", rather
     # than a number this module invents. `System` and `BoundaryElementRequest`
@@ -302,12 +304,15 @@ def validate_request(
 
     report["surface"] = {"requested": surface}
     if entry.name == "apbs":
+        from sashimi.apbs.options import ApbsOptions, resolve_surface  # noqa: PLC0415
+
+        apbs_options = options or ApbsOptions()
         # `resolve_surface` maps onto APBS's keywords, so the resolved value is
         # only meaningful for APBS. Reporting another backend's request through
         # it would print a keyword that backend has never heard of.
         try:
             resolved_surface, resolved_probe = resolve_surface(
-                solvent.surface_model, solvent.surface_radius, options
+                solvent.surface_model, solvent.surface_radius, apbs_options
             )
             report["surface"]["resolved_keyword"] = resolved_surface
             report["surface"]["resolved_probe_radius_a"] = resolved_probe

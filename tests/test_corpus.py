@@ -38,8 +38,8 @@ from tests.born_reference import born_solvation_energy
 
 pytestmark = pytest.mark.apbs
 
-# CLAUDE.md freezes the backend here. conda-forge, brew and apt all ship it.
-EXPECTED_APBS_VERSION = "3.4.1"
+# Supported APBS releases verified against the golden corpus.
+SUPPORTED_APBS_VERSIONS = frozenset({"3.4.1", "3.5.0"})
 
 # Cheapest case in the manifest; the fault-injection tests re-solve repeatedly.
 CHEAP = next(c for c in MANIFEST if c.name == "born-ion-coarse")
@@ -85,17 +85,19 @@ def recorded():
 
 
 class TestBackend:
-    def test_version_is_the_pinned_one(self):
+    def test_version_is_a_supported_one(self):
         """A drifted APBS must fail here, not silently change every result."""
         binary = discover_apbs()
-        assert binary.version == EXPECTED_APBS_VERSION, (
-            f"expected APBS {EXPECTED_APBS_VERSION}, found {binary.version} at {binary.path}. "
+        supported = ", ".join(sorted(SUPPORTED_APBS_VERSIONS))
+        assert binary.version in SUPPORTED_APBS_VERSIONS, (
+            f"expected APBS in {{{supported}}}, found {binary.version} at {binary.path}. "
             "Pin the package back, or rebuild the corpus deliberately and update this constant."
         )
 
-    def test_recorded_summaries_name_the_expected_backend(self):
+    def test_recorded_summaries_name_a_supported_backend(self):
+        expected = {f"apbs-{v}" for v in SUPPORTED_APBS_VERSIONS}
         for case in MANIFEST:
-            assert load_summary(case)["backend"] == f"apbs-{EXPECTED_APBS_VERSION}"
+            assert load_summary(case)["backend"] in expected
 
 
 class TestReproduces:
