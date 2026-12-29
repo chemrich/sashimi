@@ -41,7 +41,7 @@ def directions(count: int = 200) -> np.ndarray:
     on DelPhi's worst case."""
     rng = np.random.default_rng(0)
     d = rng.normal(size=(count, 3))
-    return d / np.linalg.norm(d, axis=1)[:, None]
+    return np.asarray(d / np.linalg.norm(d, axis=1)[:, None])
 
 
 def solve(mesh_density: float = 5.0, solvent: SolventModel = UNSCREENED) -> SurfacePotential:
